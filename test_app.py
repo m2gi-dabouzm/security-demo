@@ -1,6 +1,11 @@
+import importlib.metadata
+import re
 import sqlite3
+from pathlib import Path
 
 import pytest
+from flask import Flask, session
+from packaging.version import Version
 
 import app as app_module
 
@@ -78,3 +83,70 @@ def test_missing_id_is_rejected(client):
 
     assert response.status_code == 400
     assert response.get_json() == {"error": "id query parameter is required"}
+
+
+def _flask_version_is_patched(version):
+    parsed = Version(version)
+
+    if parsed.release[:2] == (2, 2):
+        return parsed >= Version("2.2.5")
+
+    return parsed >= Version("2.3.2")
+
+
+def test_installed_flask_is_patched_for_cve_2023_30861():
+    version = importlib.metadata.version("flask")
+
+    assert _flask_version_is_patched(version), (
+        f"Flask {version} is vulnerable to CVE-2023-30861; "
+        "upgrade to >=2.2.5 or >=2.3.2"
+    )
+
+
+def test_requirements_pins_patched_flask():
+    requirements = (Path(__file__).with_name("requirements.txt")).read_text()
+    match = re.search(
+        r"^\s*Flask\s*[=~!<>]=?\s*([0-9][^\s;]*)",
+        requirements,
+        re.IGNORECASE | re.MULTILINE,
+    )
+
+    assert match is not None, "Flask must be pinned in requirements.txt"
+    assert _flask_version_is_patched(match.group(1)), (
+        f"requirements.txt pins vulnerable Flask {match.group(1)}; "
+        "upgrade to >=2.2.5 or >=2.3.2"
+    )
+
+
+@pytest.fixture
+def session_app():
+    test_app = Flask(__name__)
+    test_app.secret_key = "test-secret-key"
+    test_app.config["SESSION_REFRESH_EACH_REQUEST"] = True
+
+    @test_app.route("/login")
+    def login():
+        session.permanent = True
+        session["user"] = "alice"
+        return "ok"
+
+    @test_app.route("/public")
+    def public():
+        return "public"
+
+    return test_app
+
+
+def test_refreshed_session_response_varies_by_cookie(session_app):
+    client = session_app.test_client()
+    assert client.get("/login").status_code == 200
+
+    # /public never touches the session, but Flask refreshes the permanent
+    # cookie. Caches must not serve this response to a different user.
+    response = client.get("/public")
+
+    assert response.headers.get("Set-Cookie") is not None
+    vary_values = [
+        value.strip().lower() for value in response.headers.get("Vary", "").split(",")
+    ]
+    assert "cookie" in vary_values
