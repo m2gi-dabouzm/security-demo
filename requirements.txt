@@ -1,2 +1,6 @@
-Flask==2.2.2
+# Flask 2.3.2 fixes CVE-2023-30861 (missing Vary: Cookie on permanent session refresh).
+# Werkzeug is pinned to the 2.3 line, which Flask 2.3.2 supports and which includes the
+# fix for CVE-2023-46136 (2.3.8).
+Flask==2.3.2
+Werkzeug==2.3.8
 requests==2.28.1
