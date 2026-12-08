@@ -1,8 +1,8 @@
 import re
 import sqlite3
+from importlib.metadata import version as package_version
 from pathlib import Path
 
-import flask
 import pytest
 from flask import Flask, session
 
@@ -11,6 +11,10 @@ import app as app_module
 
 def _version_tuple(version):
     return tuple(int(part) for part in re.findall(r"\d+", version)[:3])
+
+
+def _flask_is_patched(version):
+    return version >= (2, 3, 2) or (2, 2, 5) <= version < (2, 3, 0)
 
 
 @pytest.fixture
@@ -89,7 +93,7 @@ def test_missing_id_is_rejected(client):
 
 
 def test_flask_version_is_patched_for_cve_2023_30861():
-    assert _version_tuple(flask.__version__) >= (2, 3, 2)
+    assert _flask_is_patched(_version_tuple(package_version("flask")))
 
 
 def test_requirements_pin_patched_flask():
@@ -97,7 +101,7 @@ def test_requirements_pin_patched_flask():
     match = re.search(r"^Flask==(\S+)$", requirements, re.IGNORECASE | re.MULTILINE)
 
     assert match, "Flask must be pinned in requirements.txt"
-    assert _version_tuple(match.group(1)) >= (2, 3, 2)
+    assert _flask_is_patched(_version_tuple(match.group(1)))
 
 
 def test_session_access_adds_vary_cookie_header():
@@ -137,3 +141,25 @@ def test_vary_cookie_is_appended_to_existing_vary_header():
 
     assert "Accept-Encoding" in vary_values
     assert "Cookie" in vary_values
+
+
+def test_vary_cookie_header_set_when_session_cleared():
+    demo_app = Flask(__name__)
+    demo_app.secret_key = "test-secret"
+
+    @demo_app.route("/write-session")
+    def write_session():
+        session["user"] = "alice"
+        return "ok"
+
+    @demo_app.route("/clear-session")
+    def clear_session():
+        session.clear()
+        return "ok"
+
+    with demo_app.test_client() as test_client:
+        test_client.get("/write-session")
+        response = test_client.get("/clear-session")
+
+    assert "Set-Cookie" in response.headers
+    assert "Cookie" in [value.strip() for value in response.headers["Vary"].split(",")]
