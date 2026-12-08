@@ -78,3 +78,47 @@ def test_missing_id_is_rejected(client):
 
     assert response.status_code == 400
     assert response.get_json() == {"error": "id query parameter is required"}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "+1",
+        "-1",
+        " 1",
+        "1 ",
+        "1_0",
+        "0x1",
+        "1\n",
+        "1\x00",
+        "\u0661",  # Arabic-Indic digit one
+        "\uff11",  # fullwidth digit one
+    ],
+)
+def test_non_canonical_numeric_ids_are_rejected(client, payload):
+    response = client.get("/users", query_string={"id": payload})
+
+    assert response.status_code == 400
+    assert response.get_json() == {"error": "id must be an integer"}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        str(2**63),  # one past the signed 64-bit maximum
+        "9" * 19,
+        "9" * 100,
+    ],
+)
+def test_out_of_range_ids_are_rejected_without_server_error(client, payload):
+    response = client.get("/users", query_string={"id": payload})
+
+    assert response.status_code == 400
+    assert response.get_json() == {"error": "id must be an integer"}
+
+
+def test_max_int64_id_is_accepted(client):
+    response = client.get("/users", query_string={"id": str(2**63 - 1)})
+
+    assert response.status_code == 200
+    assert response.get_json() == []
