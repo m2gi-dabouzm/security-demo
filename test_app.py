@@ -78,3 +78,67 @@ def test_missing_id_is_rejected(client):
 
     assert response.status_code == 400
     assert response.get_json() == {"error": "id query parameter is required"}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "1_0",  # int("1_0") == 10
+        " 1",  # leading whitespace
+        "1 ",  # trailing whitespace
+        "\t1",
+        "1\n",
+        "+1",  # non-canonical sign
+        "0x1",
+        "\u0661",  # Arabic-Indic digit one
+        "\uff11",  # fullwidth digit one
+        "--1",
+        "- 1",
+    ],
+)
+def test_non_canonical_integer_forms_are_rejected(client, payload):
+    response = client.get("/users", query_string={"id": payload})
+
+    assert response.status_code == 400
+    assert response.get_json() == {"error": "id must be an integer"}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        str(app_module.SQLITE_INT_MAX + 1),
+        str(app_module.SQLITE_INT_MIN - 1),
+        "9" * 19,
+    ],
+)
+def test_out_of_range_ids_are_rejected(client, payload):
+    response = client.get("/users", query_string={"id": payload})
+
+    assert response.status_code == 400
+    assert response.get_json() == {"error": "id is out of range"}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [str(app_module.SQLITE_INT_MAX), str(app_module.SQLITE_INT_MIN)],
+)
+def test_sqlite_integer_bounds_are_accepted(client, payload):
+    response = client.get("/users", query_string={"id": payload})
+
+    assert response.status_code == 200
+    assert response.get_json() == []
+
+
+@pytest.mark.parametrize("length", [20, 5000])
+def test_very_long_numeric_input_is_rejected_not_500(client, length):
+    response = client.get("/users", query_string={"id": "9" * length})
+
+    assert response.status_code == 400
+    assert response.get_json() == {"error": "id must be an integer"}
+
+
+def test_sql_injection_does_not_return_other_rows(client):
+    response = client.get("/users", query_string={"id": "1 OR 1=1"})
+
+    assert response.status_code == 400
+    assert response.get_json() == {"error": "id must be an integer"}
