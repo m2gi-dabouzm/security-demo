@@ -1,6 +1,8 @@
 import sqlite3
+from importlib.metadata import version
 
 import pytest
+from packaging.version import Version
 
 import app as app_module
 
@@ -78,3 +80,32 @@ def test_missing_id_is_rejected(client):
 
     assert response.status_code == 400
     assert response.get_json() == {"error": "id query parameter is required"}
+
+
+def test_flask_is_not_vulnerable_to_cve_2023_30861():
+    # CVE-2023-30861 is fixed in Flask 2.2.5 and 2.3.2. Versions in the
+    # 2.3.0-2.3.1 range remain affected.
+    flask_version = Version(version("flask"))
+
+    assert flask_version >= Version("2.2.5")
+    assert not (Version("2.3.0") <= flask_version < Version("2.3.2"))
+
+
+def test_permanent_session_refresh_sets_vary_cookie(client, monkeypatch):
+    # A permanent session is refreshed on every request by default. Even when
+    # the endpoint does not touch the session, Flask must send "Vary: Cookie"
+    # together with "Set-Cookie"; otherwise a shared cache could serve one
+    # client's session cookie to another (CVE-2023-30861).
+    monkeypatch.setitem(app_module.app.config, "SECRET_KEY", "test-secret")
+    monkeypatch.setitem(app_module.app.config, "SESSION_REFRESH_EACH_REQUEST", True)
+
+    with client.session_transaction() as session:
+        session.permanent = True
+        session["uid"] = 1
+
+    response = client.get("/users?id=1")
+
+    assert response.status_code == 200
+    assert "Set-Cookie" in response.headers
+    vary = [value.strip() for value in response.headers.get("Vary", "").split(",")]
+    assert "Cookie" in vary
