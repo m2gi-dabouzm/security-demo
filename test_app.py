@@ -73,6 +73,50 @@ def test_non_integer_ids_are_rejected(client, payload):
     assert response.get_json() == {"error": "id must be an integer"}
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "1_0",
+        " 1 ",
+        "\t1",
+        "1\n",
+        "+1",
+        "0x1",
+        "\u0661",  # Arabic-Indic digit one
+        "\uff11",  # Fullwidth digit one
+    ],
+)
+def test_non_canonical_integer_forms_are_rejected(client, payload):
+    response = client.get("/users", query_string={"id": payload})
+
+    assert response.status_code == 400
+    assert response.get_json() == {"error": "id must be an integer"}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        str(2**63),
+        str(-(2**63) - 1),
+        "9" * 100,
+        "-" + "9" * 100,
+    ],
+)
+def test_out_of_range_ids_are_rejected_without_server_error(client, payload):
+    response = client.get("/users", query_string={"id": payload})
+
+    assert response.status_code == 400
+    assert response.get_json() == {"error": "id is out of range"}
+
+
+@pytest.mark.parametrize("payload", [str(2**63 - 1), str(-(2**63))])
+def test_sqlite_integer_boundaries_are_accepted(client, payload):
+    response = client.get("/users", query_string={"id": payload})
+
+    assert response.status_code == 200
+    assert response.get_json() == []
+
+
 def test_missing_id_is_rejected(client):
     response = client.get("/users")
 
